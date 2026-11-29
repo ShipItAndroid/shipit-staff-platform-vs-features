@@ -5,7 +5,7 @@ import java.io.File
 
 /**
  * Same feature, routed through the platform API. The feature team
- * does not need to know which dispatcher is right; the platform does.
+ * does not need to know which dispatcher is right. The platform does.
  */
 class OrderHistoryLoader(private val file: File) {
 
