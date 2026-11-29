@@ -1,0 +1,176 @@
+{
+  "packageBase": "dev.shipit.staffplatformvsfeatures",
+  "summary": "A one-screen order history app that shows the gap between feature delivery and platform ownership. A feature team ships a suspend function that reads a file directly. It looks safe, but it runs on the main thread and freezes the UI. The platform layer catches it twice: a custom lint rule (FeatureDiskIo) fails CI at build time, and a StrictMode thread policy reports the violation on screen at runtime. The fix routes the read through a platform API, PlatformFiles, that owns the dispatcher choice.",
+  "breakDescription": "Broken flavor: OrderHistoryLoader.load() is marked suspend but calls file.readText() and parses 300,000 CSV rows on the caller's thread, which is main. Tapping 'Load order history' freezes the spinner, the on-screen 'Longest frame' counter jumps, and the result says 'Parsed on thread: main'. With platform guardrails ON, StrictMode's penaltyListener reports a DiskReadViolation that points at OrderHistoryLoader.kt. With guardrails OFF, the same freeze happens and nothing reports it. At build time, ./gradlew :app:lintBrokenDebug fails with the custom FeatureDiskIo error.",
+  "fixDescription": "Fixed flavor: OrderHistoryLoader.load() calls PlatformFiles.read(file) { ... }. The platform owns the withContext(Dispatchers.IO) decision, so the read and parse run on a background thread. The spinner keeps turning, the result says 'Parsed on thread: DefaultDispatcher-worker-N', and the guardrail card stays at 'No violations reported'. ./gradlew :app:lintFixedDebug passes.",
+  "reproduces": true,
+  "flows": {
+    "cap-broken-unguarded-freeze": {
+      "variant": "broken",
+      "description": "No one owns the platform: guardrails turned off, the feature's main-thread read freezes the spinner, the longest frame counter jumps, and the guardrail card still says 'No violations reported'.",
+      "steps": [
+        {
+          "launch": true
+        },
+        {
+          "waitMs": 4000
+        },
+        {
+          "tapText": "Clear log"
+        },
+        {
+          "tapText": "Turn guardrails off"
+        },
+        {
+          "waitMs": 1000
+        },
+        {
+          "tapText": "Load order history"
+        },
+        {
+          "waitMs": 5000
+        }
+      ]
+    },
+    "cap-broken-guardrail-catches": {
+      "variant": "broken",
+      "description": "Same feature code, guardrails ON: the UI still freezes, but the platform's StrictMode policy reports a DiskReadViolation at OrderHistoryLoader.kt on screen.",
+      "steps": [
+        {
+          "launch": true
+        },
+        {
+          "waitMs": 4000
+        },
+        {
+          "tapText": "Clear log"
+        },
+        {
+          "waitMs": 1000
+        },
+        {
+          "tapText": "Load order history"
+        },
+        {
+          "waitMs": 5000
+        }
+      ]
+    },
+    "cap-fixed-platform-api": {
+      "variant": "fixed",
+      "description": "Feature routed through PlatformFiles: the spinner keeps turning, the result shows a DefaultDispatcher worker thread, and the guardrail card stays green.",
+      "steps": [
+        {
+          "launch": true
+        },
+        {
+          "waitMs": 4000
+        },
+        {
+          "tapText": "Clear log"
+        },
+        {
+          "waitMs": 1000
+        },
+        {
+          "tapText": "Load order history"
+        },
+        {
+          "waitMs": 5000
+        }
+      ]
+    },
+    "cap-fixed-repeat-load": {
+      "variant": "fixed",
+      "description": "Fixed build under repeated use: loading three times in a row never trips the guardrail and the longest frame stays low.",
+      "steps": [
+        {
+          "launch": true
+        },
+        {
+          "waitMs": 4000
+        },
+        {
+          "tapText": "Clear log"
+        },
+        {
+          "tapText": "Load order history"
+        },
+        {
+          "waitMs": 4000
+        },
+        {
+          "tapText": "Load order history"
+        },
+        {
+          "waitMs": 4000
+        },
+        {
+          "tapText": "Load order history"
+        },
+        {
+          "waitMs": 4000
+        }
+      ]
+    }
+  },
+  "snippets": {
+    "code-feature-suspend-trap": {
+      "description": "The feature team's loader in the broken flavor: marked suspend, but readText() and the parse run on whatever thread called it, which is main.",
+      "file": "app/src/broken/java/dev/shipit/demo/feature/orders/OrderHistoryLoader.kt",
+      "startLine": 5,
+      "endLine": 15,
+      "highlight": [
+        11,
+        12
+      ]
+    },
+    "code-platform-files-api": {
+      "description": "The platform-owned API. The dispatcher decision is made once, here, instead of in every feature.",
+      "file": "app/src/main/java/dev/shipit/demo/platform/PlatformFiles.kt",
+      "startLine": 13,
+      "endLine": 21,
+      "highlight": [
+        17,
+        18
+      ]
+    },
+    "code-feature-fixed": {
+      "description": "The fixed loader: the feature calls PlatformFiles.read and never picks a dispatcher itself.",
+      "file": "app/src/fixed/java/dev/shipit/demo/feature/orders/OrderHistoryLoader.kt",
+      "startLine": 10,
+      "endLine": 17,
+      "highlight": [
+        13
+      ]
+    },
+    "code-strictmode-guardrail": {
+      "description": "Runtime guardrail: a StrictMode thread policy that detects main-thread disk I/O and routes every violation to the on-screen log.",
+      "file": "app/src/main/java/dev/shipit/demo/platform/Guardrails.kt",
+      "startLine": 21,
+      "endLine": 32,
+      "highlight": [
+        25,
+        26,
+        28,
+        29
+      ]
+    },
+    "code-lint-rule": {
+      "description": "Build-time guardrail: the custom lint detector flags kotlin.io file reads anywhere outside the platform package, so CI fails before the freeze ships.",
+      "file": "lint-rules/src/main/kotlin/dev/shipit/lint/FeatureDiskIoDetector.kt",
+      "startLine": 25,
+      "endLine": 32,
+      "highlight": [
+        27,
+        30
+      ]
+    }
+  },
+  "notReproducible": [
+    "Build-time half of the story: the FeatureDiskIo lint failure appears in the terminal (./gradlew :app:lintBrokenDebug fails, :app:lintFixedDebug passes), not on the phone. Capture it as a terminal recording, not an emulator flow.",
+    "Organizational claims in the video (what staff engineers own, how roles differ between companies) are opinion and cannot be demonstrated by an app.",
+    "The freeze length depends on the emulator and host. The app measures it live ('Longest frame' and 'Load took' on screen); no number is claimed ahead of capture.",
+    "A violation from framework code during app start, if one occurs on the capture device, is shown as-is with its nearest app frame; the demo does not filter it."
+  ]
+}
